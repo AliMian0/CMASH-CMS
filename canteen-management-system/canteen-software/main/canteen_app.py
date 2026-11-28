@@ -435,6 +435,7 @@ ACCESS_OPTIONS = {
     "employees": "Employee Ledger",
     "hospital": "Hospital Expense",
     "ot": "OT Expense",
+    "camp": "Camp Expense",
     "reports": "Profit & Sales Reports",
     "reports_center": "Reports Center (All Reports)",
     "excel": "Excel Reports (View / Download)",
@@ -1050,6 +1051,7 @@ def module_pos(conn: sqlite3.Connection) -> None:
                 "Employee Tab (Monthly Account)",
                 "Hospital Expense",
                 "OT Expense",
+                "Camp Expense",
             ],
             key="pos_pay",
         )
@@ -1807,7 +1809,7 @@ def _render_employee_ledger_content(
 
 # =====================================================================
 # SHARED HELPER: LEDGER FOR A GIVEN PAYMENT TYPE
-# (used by Employee Ledger, Hospital Expense, and OT Expense pages)
+# (used by Employee Ledger, Hospital, OT and Camp Expense pages)
 # =====================================================================
 
 def _render_payment_type_ledger(conn: sqlite3.Connection, payment_type: str, key_prefix: str) -> None:
@@ -1944,8 +1946,19 @@ def module_ot_expense(conn: sqlite3.Connection) -> None:
 
 
 # =====================================================================
+# MODULE: CAMP EXPENSE (same functionality as Hospital / OT Expense,
+# but filtered to the 'Camp Expense' payment type and kept separate)
+# =====================================================================
+
+def module_camp_expense(conn: sqlite3.Connection) -> None:
+    st.header("⛺ Camp Expense Ledger")
+    st.caption("Tracks purchases charged as Camp Expense from Point of Sale.")
+    _render_payment_type_ledger(conn, payment_type="Camp Expense", key_prefix="camp")
+
+
+# =====================================================================
 # SHARED HELPER: BREAKDOWN OF ALL BILLS BY PAYMENT TYPE
-# (so Cash sales, Employee Tab, Hospital and OT can be reconciled separately)
+# (so Cash sales, Employee Tab, Hospital, OT and Camp can be reconciled separately)
 # =====================================================================
 
 def get_payment_type_breakdown(conn, start_str: str, end_str: str) -> pd.DataFrame:
@@ -1963,11 +1976,36 @@ def get_payment_type_breakdown(conn, start_str: str, end_str: str) -> pd.DataFra
     )
 
 
+def get_camp_totals(conn, start_str: str, end_str: str) -> dict:
+    df = query_to_dataframe(
+        """SELECT COALESCE(SUM(si.qty * si.retail_price), 0) AS revenue,
+                  COALESCE(SUM(si.qty * si.cost_price), 0) AS cost
+           FROM sales s
+           JOIN sale_items si ON s.id = si.sale_id
+           WHERE s.payment_type = 'Camp Expense'
+             AND s.sale_date BETWEEN ? AND ?""",
+        conn,
+        params=(start_str, end_str),
+    )
+    revenue = float(df.iloc[0]["revenue"]) if not df.empty else 0.0
+    cost = float(df.iloc[0]["cost"]) if not df.empty else 0.0
+    return {"revenue": revenue, "cost": cost, "profit": revenue - cost}
+
+
+def render_camp_summary(camp: dict) -> None:
+    st.write("### ⛺ Of which: Camp Expense")
+    st.caption("Camp Expense sales are already included in the totals above; shown here separately.")
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Camp Sales", f"PKR {camp['revenue']:,.2f}")
+    k2.metric("Camp Cost", f"PKR {camp['cost']:,.2f}")
+    k3.metric("Camp Profit", f"PKR {camp['profit']:,.2f}")
+
+
 def render_payment_type_breakdown(breakdown_df: pd.DataFrame) -> None:
     st.write("### Bills by Payment Type (for reconciliation)")
     st.caption(
-        "Only 'Cash / Direct Payment' is counted in Gross Sales above. Employee Tab, "
-        "Hospital Expense and OT Expense are shown separately here."
+        "Cash / Direct Payment and Camp Expense are counted in Gross Sales above. Employee Tab, "
+        "Hospital Expense and OT Expense are tracked separately."
     )
     if breakdown_df.empty:
         st.info("No bills in this period.")
@@ -2021,10 +2059,16 @@ def module_reports(conn: sqlite3.Connection) -> None:
     c2.metric("Cost of Goods Sold", f"PKR {tot_cost:,.2f}")
     c3.metric("Net Profit", f"PKR {tot_profit:,.2f}")
 
+    camp = get_camp_totals(conn, start_str, end_str)
+    render_camp_summary(camp)
+
     render_payment_type_breakdown(breakdown_df)
 
+    camp_df = pd.DataFrame(
+        [{"Camp Sales (PKR)": camp["revenue"], "Camp Cost (PKR)": camp["cost"], "Camp Profit (PKR)": camp["profit"]}]
+    )
     excel_report = to_excel_bytes(
-        {"Sales & Profit Report": report_df, "Bills by Payment Type": breakdown_df},
+        {"Sales & Profit Report": report_df, "Camp Expense Summary": camp_df, "Bills by Payment Type": breakdown_df},
         start_dt,
         end_dt,
     )
@@ -2044,14 +2088,20 @@ def module_full_reports(conn: sqlite3.Connection) -> None:
     st.header("📈 Reports Center")
     st.caption(
         "One place to pull range-based reports: overall Sales, Employee Ledger "
-        "(debit/credit), Hospital Expense, and OT Expense — all for the same date range."
+        "(debit/credit), Hospital Expense, OT Expense, and Camp Expense — all for the same date range."
     )
 
     start_dt, end_dt = date_range_picker("reports_center")
     start_str, end_str = sql_bounds(start_dt, end_dt)
 
-    tab1, tab2, tab3, tab4 = st.tabs(
-        ["💰 Sales Report", "👥 Employee Ledger", "🏥 Hospital Expense", "🕒 OT Expense"]
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+        [
+            "💰 Sales Report",
+            "👥 Employee Ledger",
+            "🏥 Hospital Expense",
+            "🕒 OT Expense",
+            "⛺ Camp Expense",
+        ]
     )
 
     # ---------------- Sales Report ----------------
@@ -2083,10 +2133,16 @@ def module_full_reports(conn: sqlite3.Connection) -> None:
             c2.metric("Cost of Goods Sold", f"PKR {report_df['Total Cost (PKR)'].sum():,.2f}")
             c3.metric("Net Profit", f"PKR {report_df['Profit (PKR)'].sum():,.2f}")
 
+            camp = get_camp_totals(conn, start_str, end_str)
+            render_camp_summary(camp)
+
             render_payment_type_breakdown(breakdown_df)
 
+            camp_df = pd.DataFrame(
+                [{"Camp Sales (PKR)": camp["revenue"], "Camp Cost (PKR)": camp["cost"], "Camp Profit (PKR)": camp["profit"]}]
+            )
             excel_out = to_excel_bytes(
-                {"Sales & Profit Report": report_df, "Bills by Payment Type": breakdown_df},
+                {"Sales & Profit Report": report_df, "Camp Expense Summary": camp_df, "Bills by Payment Type": breakdown_df},
                 start_dt,
                 end_dt,
             )
@@ -2120,11 +2176,17 @@ def module_full_reports(conn: sqlite3.Connection) -> None:
             conn, payment_type="OT Expense", start_dt=start_dt, end_dt=end_dt, key_prefix="reports_center_ot"
         )
 
+    # ---------------- Camp Expense ----------------
+    with tab5:
+        _render_expense_summary_only(
+            conn, payment_type="Camp Expense", start_dt=start_dt, end_dt=end_dt, key_prefix="reports_center_camp"
+        )
+
 
 def _render_expense_summary_only(
     conn: sqlite3.Connection, payment_type: str, start_dt: date, end_dt: date, key_prefix: str
 ) -> None:
-    """Read-only summary + export for Hospital/OT expenses, for use inside Reports Center
+    """Read-only summary + export for Hospital/OT/Camp expenses, for use inside Reports Center
     (no employee-registration UI, since that's not the point of this page)."""
     start_str, end_str = sql_bounds(start_dt, end_dt)
 
@@ -2377,6 +2439,7 @@ def main() -> None:
         ("employees", "Employee Ledger"),
         ("hospital", "Hospital Expense"),
         ("ot", "OT Expense"),
+        ("camp", "Camp Expense"),
         ("reports", "Profit & Sales Reports"),
         ("reports_center", "Reports Center"),
     ]
@@ -2414,6 +2477,8 @@ def main() -> None:
             module_hospital_expense(conn)
         elif menu == "OT Expense":
             module_ot_expense(conn)
+        elif menu == "Camp Expense":
+            module_camp_expense(conn)
         elif menu == "Profit & Sales Reports":
             module_reports(conn)
         elif menu == "Reports Center":
