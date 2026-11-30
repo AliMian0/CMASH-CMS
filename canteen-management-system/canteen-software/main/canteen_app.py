@@ -1469,7 +1469,7 @@ def module_inventory(conn: sqlite3.Connection) -> None:
                JOIN sales s ON si.sale_id = s.id
                JOIN products p ON si.product_id = p.id
                WHERE s.sale_date BETWEEN ? AND ?
-                 AND COALESCE(s.payment_type, '') NOT IN ('Employee Tab (Monthly Account)', 'Hospital Expense', 'OT Expense')
+                 AND COALESCE(s.payment_type, '') NOT IN ('Employee Tab (Monthly Account)', 'Hospital Expense', 'OT Expense', 'Camp Expense')
                GROUP BY p.id
                ORDER BY p.name""",
             conn=conn,
@@ -1993,8 +1993,8 @@ def get_camp_totals(conn, start_str: str, end_str: str) -> dict:
 
 
 def render_camp_summary(camp: dict) -> None:
-    st.write("### ⛺ Of which: Camp Expense")
-    st.caption("Camp Expense sales are already included in the totals above; shown here separately.")
+    st.write("### ⛺ Camp Expense (Ledger Only)")
+    st.caption("Camp Expense is recorded in its own ledger and is NOT included in the sales totals above; shown here for reference only.")
     k1, k2, k3 = st.columns(3)
     k1.metric("Camp Sales", f"PKR {camp['revenue']:,.2f}")
     k2.metric("Camp Cost", f"PKR {camp['cost']:,.2f}")
@@ -2004,8 +2004,8 @@ def render_camp_summary(camp: dict) -> None:
 def render_payment_type_breakdown(breakdown_df: pd.DataFrame) -> None:
     st.write("### Bills by Payment Type (for reconciliation)")
     st.caption(
-        "Cash / Direct Payment and Camp Expense are counted in Gross Sales above. Employee Tab, "
-        "Hospital Expense and OT Expense are tracked separately."
+        "Only Cash / Direct Payment is counted in Gross Sales above. Employee Tab, "
+        "Hospital Expense, OT Expense and Camp Expense are tracked separately in their own ledgers."
     )
     if breakdown_df.empty:
         st.info("No bills in this period.")
@@ -2034,7 +2034,7 @@ def module_reports(conn: sqlite3.Connection) -> None:
            JOIN sales s ON si.sale_id = s.id
            JOIN products p ON si.product_id = p.id
            WHERE s.sale_date BETWEEN ? AND ?
-             AND COALESCE(s.payment_type, '') NOT IN ('Employee Tab (Monthly Account)', 'Hospital Expense', 'OT Expense')
+             AND COALESCE(s.payment_type, '') NOT IN ('Employee Tab (Monthly Account)', 'Hospital Expense', 'OT Expense', 'Camp Expense')
            GROUP BY p.id
            ORDER BY p.name""",
         conn,
@@ -2044,7 +2044,7 @@ def module_reports(conn: sqlite3.Connection) -> None:
     breakdown_df = get_payment_type_breakdown(conn, start_str, end_str)
 
     if report_df.empty:
-        st.info("No sales records found for the selected period (employee-tab, hospital and OT purchases are tracked on their own pages, not here).")
+        st.info("No sales records found for the selected period (employee-tab, hospital, OT and camp purchases are tracked on their own pages, not here).")
         render_payment_type_breakdown(breakdown_df)
         return
 
@@ -2116,7 +2116,7 @@ def module_full_reports(conn: sqlite3.Connection) -> None:
                JOIN sales s ON si.sale_id = s.id
                JOIN products p ON si.product_id = p.id
                WHERE s.sale_date BETWEEN ? AND ?
-                 AND COALESCE(s.payment_type, '') NOT IN ('Employee Tab (Monthly Account)', 'Hospital Expense', 'OT Expense')
+                 AND COALESCE(s.payment_type, '') NOT IN ('Employee Tab (Monthly Account)', 'Hospital Expense', 'OT Expense', 'Camp Expense')
                GROUP BY p.id
                ORDER BY p.name""",
             conn,
